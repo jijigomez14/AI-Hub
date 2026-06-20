@@ -1,0 +1,651 @@
+from django.shortcuts import render
+from django.http import JsonResponse
+
+from transformers import pipeline
+
+from diffusers import StableDiffusionPipeline
+
+from .models import ChatHistory, GeneratedImage, GeneratedCode
+
+from django.conf import settings
+
+import torch
+
+import os
+
+import uuid
+
+from django.contrib.auth.models import User
+
+from django.contrib.auth import login
+
+from django.shortcuts import redirect
+
+from django.contrib.auth.decorators import login_required
+# ==========================================
+# HOME PAGE
+# ==========================================
+
+def home(request):
+
+    return render(request, 'index.html')
+
+
+# ==========================================
+# CHATBOT MODEL
+# ==========================================
+
+# ==========================================
+# CHATBOT MODEL
+# ==========================================
+
+chatbot_ai = pipeline(
+
+    "text-generation",
+
+    model="TinyLlama/TinyLlama-1.1B-Chat-v1.0"
+)
+
+
+# ==========================================
+# CHATBOT FUNCTION
+# ==========================================
+
+@login_required(login_url='/login/')
+def chatbot(request):
+
+    # User message
+    message = request.GET.get('message', '').strip()
+
+    if not message:
+
+        return JsonResponse({
+            'reply': 'Please enter a message.'
+        })
+
+    lower_msg = message.lower()
+
+    # ==========================================
+    # MANUAL REPLIES
+    # ==========================================
+
+    if lower_msg in ["hello", "hi", "hey"]:
+
+        reply = "Hello 👋 How can I help you today?"
+
+    elif "who are you" in lower_msg:
+
+        reply = (
+            "I am an AI assistant built using "
+            "Django and Transformers."
+        )
+
+    elif "thank" in lower_msg:
+
+        reply = "You're welcome 😊"
+
+    elif "bye" in lower_msg:
+
+        reply = "Goodbye 👋 Have a great day!"
+
+    elif "llm" in lower_msg:
+
+        reply = (
+            "LLM stands for Large Language Model. "
+            "It is an AI model trained on massive "
+            "text data to understand and generate "
+            "human language."
+        )
+
+    elif "machine learning" in lower_msg:
+
+        reply = (
+            "Machine Learning is a branch of AI "
+            "that enables computers to learn from "
+            "data and make predictions."
+        )
+
+    elif "deep learning" in lower_msg:
+
+        reply = (
+            "Deep Learning is a subset of machine "
+            "learning that uses neural networks "
+            "with multiple layers."
+        )
+
+    # ==========================================
+    # AI GENERATED RESPONSE
+    # ==========================================
+
+    else:
+
+        prompt = f"""
+<|system|>
+You are a smart AI assistant.
+
+Rules:
+- Give short and clear answers
+- Maximum 2-3 sentences
+- Avoid repetition
+- Complete the answer properly
+
+<|user|>
+{message}
+
+<|assistant|>
+"""
+
+        # Generate response
+        result = chatbot_ai(
+
+            prompt,
+
+            max_new_tokens=45,
+
+            temperature=0.4,
+
+            top_k=40,
+
+            top_p=0.85,
+
+            repetition_penalty=1.3,
+
+            do_sample=True,
+
+            truncation=True
+        )
+
+        # Full generated text
+        text = result[0]['generated_text']
+
+        # Extract assistant reply
+        reply = text.split("<|assistant|>")[-1]
+
+        # Remove unwanted tokens
+        reply = reply.replace("</s>", "")
+        reply = reply.replace("<|user|>", "")
+        reply = reply.replace("<|system|>", "")
+
+        # Remove line breaks
+        reply = reply.replace("\n", " ")
+
+        # ==========================================
+        # CLEAN RESPONSE
+        # ==========================================
+
+        sentences = reply.split(".")
+
+        clean_reply = ""
+
+        count = 0
+
+        for sentence in sentences:
+
+            sentence = sentence.strip()
+
+            if sentence:
+
+                clean_reply += sentence + ". "
+
+                count += 1
+
+            # Keep only first 2 sentences
+            if count >= 2:
+                break
+
+        reply = clean_reply.strip()
+
+        # Empty fallback
+        if len(reply) < 2:
+
+            reply = (
+                "Sorry, I could not generate "
+                "a proper response."
+            )
+
+    # ==========================================
+    # SAVE CHAT HISTORY
+    # ==========================================
+
+    ChatHistory.objects.create(
+
+        user=request.user,
+
+        user_message=message,
+
+        bot_reply=reply
+    )
+
+    # ==========================================
+    # RETURN RESPONSE
+    # ==========================================
+
+    return JsonResponse({
+
+        'reply': reply
+    })
+# IMAGE GENERATION MODEL
+# ==========================================
+
+pipe = StableDiffusionPipeline.from_pretrained(
+
+    "stabilityai/sd-turbo",
+
+    torch_dtype=torch.float32
+)
+
+pipe.to("cpu")
+
+
+# ==========================================
+# IMAGE GENERATOR
+# ==========================================
+@login_required(login_url='/login/')
+def generate_image(request):
+
+    prompt = request.GET.get('prompt', '').strip()
+
+    if not prompt:
+
+        return JsonResponse({
+            'result': 'Please enter a prompt.'
+        })
+
+    # Generate image
+    image = pipe(
+
+        prompt,
+
+        num_inference_steps=1,
+
+        guidance_scale=0.0
+    ).images[0]
+
+    # Create media folder
+    os.makedirs(settings.MEDIA_ROOT, exist_ok=True)
+
+    # Unique image name
+    filename = f"{uuid.uuid4()}.png"
+
+    media_path = os.path.join(
+
+        settings.MEDIA_ROOT,
+
+        filename
+    )
+
+    # Save image
+    image.save(media_path)
+    GeneratedImage.objects.create(
+
+    user=request.user,
+
+    prompt=prompt,
+
+    image=filename
+)
+
+    # Save database
+    
+
+    return JsonResponse({
+
+        'image_url':
+
+        settings.MEDIA_URL + filename
+    })
+
+
+# ==========================================
+# CODE GENERATOR MODEL
+# ==========================================
+
+
+
+# ==========================================
+# CODE GENERATOR FUNCTION
+# ==========================================
+
+from transformers import pipeline
+from django.http import JsonResponse
+from django.contrib.auth.decorators import login_required
+from .models import GeneratedCode
+import re
+
+# ==========================================
+# LOAD MODEL
+# ==========================================
+
+import re
+from django.http import JsonResponse
+from django.contrib.auth.decorators import login_required
+from transformers import pipeline
+
+from .models import GeneratedCode
+from .ai_models import get_code_model
+# ==========================================================
+# LOAD MODEL (Load only once)
+# ==========================================================
+
+def generate_ai_code(prompt):
+
+    tokenizer, model = get_code_model()
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are an expert software engineer.\n"
+                "Return only source code.\n"
+                "Do not explain.\n"
+                "Do not use markdown.\n"
+                "Do not use triple backticks."
+            )
+        },
+        {
+            "role": "user",
+            "content": prompt
+        }
+    ]
+
+    text = tokenizer.apply_chat_template(
+        messages,
+        tokenize=False,
+        add_generation_prompt=True
+    )
+
+    inputs = tokenizer(
+        text,
+        return_tensors="pt"
+    ).to(model.device)
+
+    outputs = model.generate(
+        **inputs,
+        max_new_tokens=512,
+        do_sample=False,
+        temperature=0.2,
+        top_p=0.95,
+        repetition_penalty=1.05,
+        pad_token_id=tokenizer.eos_token_id,
+        eos_token_id=tokenizer.eos_token_id
+    )
+
+    generated = outputs[0][inputs.input_ids.shape[1]:]
+
+    return tokenizer.decode(
+        generated,
+        skip_special_tokens=True
+    ).strip()
+@login_required(login_url="/login/")
+def generate_code(request):
+
+    prompt = request.GET.get("prompt", "").strip()
+
+    if not prompt:
+        return JsonResponse({
+            "code": "Please enter a prompt."
+        })
+
+    try:
+        code = generate_ai_code(prompt)
+
+    except Exception as e:
+        return JsonResponse({
+            "code": str(e)
+        })
+
+    GeneratedCode.objects.create(
+        user=request.user,
+        prompt=prompt,
+        code=code
+    )
+
+    return JsonResponse({
+        "code": code
+    })
+# ==========================================
+# SIGNUP
+# ==========================================
+
+def signup_view(request):
+
+    if request.method == 'POST':
+
+        username = request.POST.get('username')
+
+        email = request.POST.get('email')
+
+        password = request.POST.get('password')
+
+        # Check existing user
+        if User.objects.filter(username=username).exists():
+
+            return render(request, 'signup.html', {
+
+                'error': 'Username already exists'
+            })
+
+        # Create user
+        user = User.objects.create_user(
+
+            username=username,
+
+            email=email,
+
+            password=password
+        )
+
+        login(request, user)
+
+        return redirect('/dashboard/')
+
+    return render(request, 'signup.html')
+
+# ==========================================
+# DASHBOARD
+# ==========================================
+
+# ==========================================
+# PERSONALIZED DASHBOARD
+# ==========================================
+
+@login_required(login_url='/login/')
+def dashboard(request):
+
+    # Current logged-in user
+    current_user = request.user
+
+    # Only current user's chats
+    chats = ChatHistory.objects.filter(
+
+        user=current_user
+
+    ).order_by('-id')[:10]
+
+    # Only current user's images
+    images = GeneratedImage.objects.filter(
+
+        user=current_user
+
+    ).order_by('-id')[:10]
+
+    # Only current user's codes
+    codes = GeneratedCode.objects.filter(
+
+        user=current_user
+
+    ).order_by('-id')[:10]
+
+    # Dashboard stats
+    total_chats = ChatHistory.objects.filter(
+
+        user=current_user
+
+    ).count()
+
+    total_images = GeneratedImage.objects.filter(
+
+        user=current_user
+
+    ).count()
+
+    total_codes = GeneratedCode.objects.filter(
+
+        user=current_user
+
+    ).count()
+
+    # Personalized AI recommendation
+    recommendation = ""
+
+    if total_codes > 5:
+
+        recommendation = (
+            "💻 You are actively generating code. "
+            "Try learning Django APIs and AI integrations."
+        )
+
+    elif total_images > 5:
+
+        recommendation = (
+            "🎨 You enjoy AI image generation. "
+            "Explore prompt engineering and Stable Diffusion."
+        )
+
+    elif total_chats > 10:
+
+        recommendation = (
+            "🤖 You frequently use AI chat. "
+            "Try building advanced AI assistants."
+        )
+
+    else:
+
+        recommendation = (
+            "🚀 Start exploring AI tools to get "
+            "personalized recommendations."
+        )
+
+    # Send data to dashboard
+    context = {
+
+        'chats': chats,
+
+        'images': images,
+
+        'codes': codes,
+
+        'total_chats': total_chats,
+
+        'total_images': total_images,
+
+        'total_codes': total_codes,
+
+        'recommendation': recommendation
+    }
+
+    return render(
+
+        request,
+
+        'dashboard.html',
+
+        context
+    )
+
+from .models import LearningRecommendation
+@login_required(login_url='/login/')
+def recommend_learning(request):
+
+    topic = request.GET.get('topic', '').lower()
+
+    if not topic:
+
+        return JsonResponse({
+            'recommendation': 'Please enter a topic.'
+        })
+
+    # Beginner Recommendations
+
+    if "python" in topic:
+
+        level = "Beginner"
+
+        recommendation = """
+1. Learn Python Basics
+2. Learn Functions & OOP
+3. Practice Mini Projects
+4. Learn NumPy & Pandas
+5. Start Machine Learning
+"""
+
+    elif "machine learning" in topic:
+
+        level = "Intermediate"
+
+        recommendation = """
+1. Python & Statistics
+2. NumPy & Pandas
+3. Scikit-learn
+4. Regression & Classification
+5. ML Projects
+"""
+
+    elif "deep learning" in topic:
+
+        level = "Advanced"
+
+        recommendation = """
+1. Neural Networks
+2. TensorFlow / PyTorch
+3. CNN
+4. RNN & LSTM
+5. Transformers
+6. Build AI Projects
+"""
+
+    elif "django" in topic:
+
+        level = "Beginner to Intermediate"
+
+        recommendation = """
+1. Python Basics
+2. Django Models
+3. Templates
+4. Authentication
+5. APIs
+6. AI Integration
+"""
+
+    else:
+
+        level = "General"
+
+        recommendation = f"""
+Recommended Path for {topic}:
+
+1. Learn Basics
+2. Watch Tutorials
+3. Build Projects
+4. Practice Daily
+5. Create Portfolio
+"""
+
+    # Save to database
+    LearningRecommendation.objects.create(
+
+        user=request.user,
+
+        topic=topic,
+
+        level=level,
+
+        recommendation=recommendation
+    )
+
+    return JsonResponse({
+
+        'level': level,
+
+        'recommendation': recommendation
+    })
